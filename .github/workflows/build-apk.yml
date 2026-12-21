@@ -1,0 +1,58 @@
+name: Build Signed Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_id:
+        description: 'Unique Build ID'
+        required: true
+        type: string
+      config_b64:
+        description: 'Base64 JSON config'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Builder
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Configure Android Project
+        env:
+          CONFIG_B64: ${{ inputs.config_b64 }}
+        run: python3 scripts/configure_app.py
+
+      - name: Generate Release Keystore
+        run: |
+          keytool -genkeypair -v -keystore app/release.jks -alias zhhkey \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass zhhkeystorepass -keypass zhhkeystorepass \
+            -dname "CN=ZHH Web2APK, O=ZHH Tools, C=PK"
+
+      - name: Compile Signed Release APK
+        run: gradle assembleRelease --no-daemon
+
+      - name: Publish APK Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk "${APK_FILENAME}"
+          gh release create "build-${{ inputs.build_id }}" "${APK_FILENAME}" \
+            --title "ZHH Web2APK Build ${{ inputs.build_id }}" \
+            --notes "Compiled automatically by ZHH Web2APK Cloud Forge."
