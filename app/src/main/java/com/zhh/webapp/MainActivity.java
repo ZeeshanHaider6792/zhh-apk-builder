@@ -1,0 +1,215 @@
+package com.zhh.webapp;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.app.DownloadManager;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Environment;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowManager;
+import android.webkit.CookieManager;
+import android.webkit.GeolocationPermissions;
+import android.webkit.PermissionRequest;
+import android.webkit.URLUtil;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.ProgressBar;
+import android.widget.Toast;
+
+import androidx.activity.OnBackPressedCallback;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public class MainActivity extends AppCompatActivity {
+    private static final int FILE_CHOOSER_REQ = 1001;
+    private static final int PERM_REQ = 1002;
+    private WebView webView;
+    private SwipeRefreshLayout swipeRefresh;
+    private FrameLayout splashOverlay;
+    private ValueCallback<Uri[]> filePathCallback;
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        try {
+            getWindow().setStatusBarColor(Color.parseColor(AppConfig.THEME_COLOR));
+        } catch (Exception ignored) {}
+
+        if (AppConfig.KEEP_SCREEN_ON) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+
+        FrameLayout root = new FrameLayout(this);
+        swipeRefresh = new SwipeRefreshLayout(this);
+        swipeRefresh.setEnabled(AppConfig.PULL_TO_REFRESH);
+
+        webView = new WebView(this);
+        swipeRefresh.addView(webView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        root.addView(swipeRefresh, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        splashOverlay = new FrameLayout(this);
+        try {
+            splashOverlay.setBackgroundColor(Color.parseColor(AppConfig.SPLASH_BG));
+        } catch (Exception e) {
+            splashOverlay.setBackgroundColor(Color.parseColor("#070b16"));
+        }
+        ProgressBar loader = new ProgressBar(this);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        splashOverlay.addView(loader, lp);
+        root.addView(splashOverlay, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        setContentView(root);
+
+        WebSettings s = webView.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setAllowFileAccess(true);
+        s.setAllowContentAccess(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setGeolocationEnabled(AppConfig.GPS);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        if (AppConfig.USER_AGENT != null && !AppConfig.USER_AGENT.isEmpty()) {
+            s.setUserAgentString(AppConfig.USER_AGENT);
+        }
+
+        CookieManager.getInstance().setAcceptCookie(true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
+
+        requestNeededPermissions();
+
+        swipeRefresh.setOnRefreshListener(() -> webView.reload());
+
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                String scheme = uri.getScheme();
+                if (scheme != null && !scheme.equalsIgnoreCase("http") && !scheme.equalsIgnoreCase("https")) {
+                    if (AppConfig.EXTERNAL_LINKS) {
+                        try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); } catch (Exception ignored) {}
+                    }
+                    return true;
+                }
+                return false;
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                swipeRefresh.setRefreshing(false);
+                if (splashOverlay.getVisibility() == View.VISIBLE) {
+                    splashOverlay.animate().alpha(0f).setDuration(300)
+                            .withEndAction(() -> splashOverlay.setVisibility(View.GONE)).start();
+                }
+            }
+        });
+
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView wv, ValueCallback<Uri[]> cb, FileChooserParams params) {
+                if (!AppConfig.FILE_UPLOADS) return false;
+                if (filePathCallback != null) filePathCallback.onReceiveValue(null);
+                filePathCallback = cb;
+                try {
+                    startActivityForResult(params.createIntent(), FILE_CHOOSER_REQ);
+                } catch (Exception e) {
+                    filePathCallback = null;
+                    return false;
+                }
+                return true;
+            }
+
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                runOnUiThread(() -> {
+                    List<String> grant = new ArrayList<>();
+                    for (String r : request.getResources()) {
+                        if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r) && AppConfig.CAMERA) grant.add(r);
+                        if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r) && AppConfig.MIC) grant.add(r);
+                    }
+                    if (!grant.isEmpty()) request.grant(grant.toArray(new String[0]));
+                    else request.deny();
+                });
+            }
+
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback cb) {
+                cb.invoke(origin, AppConfig.GPS, false);
+            }
+        });
+
+        if (AppConfig.DOWNLOADS) {
+            webView.setDownloadListener((url, ua, cd, mime, len) -> {
+                try {
+                    if (url.startsWith("http://") || url.startsWith("https://")) {
+                        DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
+                        req.setMimeType(mime);
+                        req.addRequestHeader("User-Agent", ua);
+                        String fileName = URLUtil.guessFileName(url, cd, mime);
+                        req.setTitle(fileName);
+                        req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                        req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName);
+                        DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+                        if (dm != null) dm.enqueue(req);
+                        Toast.makeText(this, "Downloading " + fileName, Toast.LENGTH_SHORT).show();
+                    }
+                } catch (Exception e) {
+                    Toast.makeText(this, "Download failed", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (webView.canGoBack()) webView.goBack();
+                else finish();
+            }
+        });
+
+        webView.loadUrl(AppConfig.TARGET_URL);
+    }
+
+    private void requestNeededPermissions() {
+        List<String> reqs = new ArrayList<>();
+        if (AppConfig.CAMERA && ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
+            reqs.add(Manifest.permission.CAMERA);
+        if (AppConfig.MIC && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+            reqs.add(Manifest.permission.RECORD_AUDIO);
+        if (AppConfig.GPS && ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED)
+            reqs.add(Manifest.permission.ACCESS_FINE_LOCATION);
+        if (!reqs.isEmpty()) ActivityCompat.requestPermissions(this, reqs.toArray(new String[0]), PERM_REQ);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == FILE_CHOOSER_REQ && filePathCallback != null) {
+            Uri[] results = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
+            filePathCallback.onReceiveValue(results);
+            filePathCallback = null;
+        }
+    }
+}
