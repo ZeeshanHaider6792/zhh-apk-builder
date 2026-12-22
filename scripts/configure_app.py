@@ -66,6 +66,7 @@ public class AppConfig {{
     public static final boolean MIC = {jbool(opts.get('mic', False))};
     public static final boolean GPS = {jbool(opts.get('gps', False))};
     public static final boolean KEEP_SCREEN_ON = {jbool(opts.get('keepScreenOn', False))};
+    public static final boolean BACKGROUND_SERVICE = {jbool(opts.get('backgroundService', False))};
 }}
 """)
 
