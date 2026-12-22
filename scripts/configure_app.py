@@ -93,3 +93,50 @@ slug = re.sub(r"[^A-Za-z0-9_-]+", "", app_name) or "ZHHWebApp"
 with open(os.environ.get("GITHUB_ENV", "/dev/null"), "a") as envf:
     envf.write(f"APK_FILENAME={slug}.apk\n")
 print("Configured:", app_name, pkg, url)
+
+# --- ZHH 24/7 BACKGROUND SERVICE HOOK ---
+def _zhh_apply_bg_service():
+    import glob as _g, re as _r, json as _j, base64 as _b64, os as _os, sys as _sys
+    raw = _os.environ.get("CONFIG_B64") or (_sys.argv[1] if len(_sys.argv) > 1 else "")
+    if not raw:
+        return
+    try:
+        data = _j.loads(_b64.b64decode(raw).decode("utf-8"))
+    except Exception:
+        return
+    opts = data.get("options") or {}
+    bg = bool(opts.get("backgroundService", False))
+    mic = bool(opts.get("mic", False))
+    # Update AppConfig.java
+    for p in _g.glob("app/src/main/java/**/AppConfig.java", recursive=True):
+        s = open(p, "r", encoding="utf-8").read()
+        s = _r.sub(r"BACKGROUND_SERVICE\s*=\s*(true|false)\s*;", f"BACKGROUND_SERVICE = {'true' if bg else 'false'};", s)
+        open(p, "w", encoding="utf-8").write(s)
+    # Update AndroidManifest.xml
+    mp = "app/src/main/AndroidManifest.xml"
+    if bg and _os.path.exists(mp):
+        ms = open(mp, "r", encoding="utf-8").read()
+        perms = [
+            "android.permission.FOREGROUND_SERVICE",
+            "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+            "android.permission.WAKE_LOCK",
+            "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
+            "android.permission.POST_NOTIFICATIONS",
+            "android.permission.MODIFY_AUDIO_SETTINGS",
+        ]
+        if mic:
+            perms.append("android.permission.FOREGROUND_SERVICE_MICROPHONE")
+            perms.append("android.permission.RECORD_AUDIO")
+        add_p = ""
+        for perm in perms:
+            if perm not in ms:
+                add_p += f'    <uses-permission android:name="{perm}" />\n'
+        if add_p:
+            ms = ms.replace("<application", add_p + "    <application", 1)
+        if "KeepAliveService" not in ms:
+            fg_type = "mediaPlayback|microphone" if mic else "mediaPlayback"
+            svc = f'        <service android:name=".KeepAliveService" android:enabled="true" android:exported="false" android:foregroundServiceType="{fg_type}" />\n'
+            ms = ms.replace("</application>", svc + "    </application>", 1)
+        open(mp, "w", encoding="utf-8").write(ms)
+
+_zhh_apply_bg_service()

@@ -1,4 +1,6 @@
 package com.zhh.webapp;
+import android.provider.Settings;
+import android.os.PowerManager;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
@@ -61,7 +63,7 @@ public class MainActivity extends AppCompatActivity {
         swipeRefresh = new SwipeRefreshLayout(this);
         swipeRefresh.setEnabled(AppConfig.PULL_TO_REFRESH);
 
-        webView = new WebView(this);
+        webView = new BackgroundWebView(this);
         swipeRefresh.addView(webView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         root.addView(swipeRefresh, new FrameLayout.LayoutParams(
@@ -189,7 +191,9 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
+        webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
         webView.loadUrl(AppConfig.TARGET_URL);
+        startKeepAliveIfEnabled();
     }
 
     private void requestNeededPermissions() {
@@ -212,4 +216,22 @@ public class MainActivity extends AppCompatActivity {
             filePathCallback = null;
         }
     }
+
+    private void startKeepAliveIfEnabled() {
+        if (!AppConfig.BACKGROUND_SERVICE) return;
+        try {
+            ContextCompat.startForegroundService(this, new Intent(this, KeepAliveService.class));
+        } catch (Exception ignored) {}
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+                if (pm != null && !pm.isIgnoringBatteryOptimizations(getPackageName())) {
+                    Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                    i.setData(Uri.parse("package:" + getPackageName()));
+                    startActivity(i);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
 }
