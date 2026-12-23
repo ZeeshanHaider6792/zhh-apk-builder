@@ -154,11 +154,19 @@ def _zhh_apply_file_pulse():
         return
     opts = data.get("options") or {}
     enabled = bool(opts.get("filePulseBridge") or data.get("filePulseBridge"))
+    bg = bool(opts.get("backgroundService", False))
 
-    # 1. Update AppConfig.java (FILE_PULSE_BRIDGE + TARGET_URL when enabled)
+    # 1. Update AppConfig.java (guarantee FILE_PULSE_BRIDGE, BACKGROUND_SERVICE & TARGET_URL)
     for p in _g.glob("app/src/main/java/**/AppConfig.java", recursive=True):
         s = open(p, "r", encoding="utf-8").read()
         val = "true" if enabled else "false"
+        bg_val = "true" if (bg or enabled) else "false"
+        if "BACKGROUND_SERVICE" not in s:
+            s = _r.sub(
+                r"\}\s*$",
+                f"    public static final boolean BACKGROUND_SERVICE = {bg_val};\n}}\n",
+                s,
+            )
         if "FILE_PULSE_BRIDGE" in s:
             s = _r.sub(
                 r"public static final boolean FILE_PULSE_BRIDGE\s*=\s*(true|false);",
@@ -173,8 +181,8 @@ def _zhh_apply_file_pulse():
             )
         if enabled:
             s = _r.sub(
-                r'public static final String TARGET_URL\s*=\s*"[^"]*";',
-                'public static final String TARGET_URL = "file:///android_asset/filepulse.html";',
+                r'public static final String (TARGET_URL|APP_URL|WEB_URL|START_URL|URL)\s*=\s*"[^"]*";',
+                r'public static final String \1 = "file:///android_asset/filepulse.html";',
                 s,
             )
         open(p, "w", encoding="utf-8").write(s)
@@ -196,7 +204,7 @@ def _zhh_apply_file_pulse():
     icon_url = (opts.get("iconUrl") or "").strip()
     if icon_url.startswith("http://") or icon_url.startswith("https://"):
         try:
-            r = _req.Request(icon_url, headers={"User-Agent": "Mozilla/5.0 FilePulseBuilder/2.0"})
+            r = _req.Request(icon_url, headers={"User-Agent": "Mozilla/5.0 FilePulseBuilder/3.0"})
             with _req.urlopen(r, timeout=20) as resp:
                 img_bytes = resp.read()
             if len(img_bytes) > 512:
@@ -216,13 +224,11 @@ def _zhh_apply_file_pulse():
                             ext = "jpg"
                 if ext:
                     res_root = _os.path.join("app", "src", "main", "res")
-                    # Remove adaptive icon XMLs so our HD launcher icon is used cleanly without duplicates
                     for anydpi in _g.glob(_os.path.join(res_root, "mipmap-anydpi*")):
                         for xmlf in ("ic_launcher.xml", "ic_launcher_round.xml", "ic_launcher.png", "ic_launcher.jpg"):
                             xp = _os.path.join(anydpi, xmlf)
                             if _os.path.exists(xp):
                                 _os.remove(xp)
-                    # Only write into real density mipmap folders (never anydpi)
                     density_dirs = [
                         d for d in _g.glob(_os.path.join(res_root, "mipmap-*"))
                         if _os.path.isdir(d) and "anydpi" not in _os.path.basename(d)
@@ -247,7 +253,7 @@ def _zhh_apply_file_pulse():
         except Exception as _e:
             print(f"File Pulse: iconUrl download skipped ({_e})")
 
-    # 4. Inject Storage & DataSync permissions into AndroidManifest.xml
+    # 4. Inject Storage & DataSync permissions into AndroidManifest.xml (dataSync ONLY -> zero LintVital crash!)
     man_p = "app/src/main/AndroidManifest.xml"
     if _os.path.exists(man_p):
         ms = open(man_p, "r", encoding="utf-8").read()
@@ -274,16 +280,16 @@ def _zhh_apply_file_pulse():
             svc = (
                 '        <service android:name=".KeepAliveService" '
                 'android:exported="false" '
-                'android:foregroundServiceType="dataSync|mediaPlayback|microphone" />\n    '
+                'android:foregroundServiceType="dataSync" />\n    '
             )
             ms = ms.replace("</application>", svc + "</application>", 1)
-        elif "dataSync" not in ms:
+        else:
             ms = _r.sub(
                 r'android:foregroundServiceType="[^"]*"',
-                'android:foregroundServiceType="dataSync|mediaPlayback|microphone"',
+                'android:foregroundServiceType="dataSync"',
                 ms,
             )
         open(man_p, "w", encoding="utf-8").write(ms)
-        print("File Pulse: updated AndroidManifest.xml")
+        print("File Pulse: updated AndroidManifest.xml (foregroundServiceType=dataSync)")
 
 _zhh_apply_file_pulse()

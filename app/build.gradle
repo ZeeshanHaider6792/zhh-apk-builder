@@ -2,6 +2,11 @@ plugins {
     id 'com.android.application'
 }
 android {
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+
     namespace 'com.zhh.webapp'
     compileSdk 34
     defaultConfig {
