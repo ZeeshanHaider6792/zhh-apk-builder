@@ -69,8 +69,16 @@ public class KeepAliveService extends Service {
         if (Build.VERSION.SDK_INT >= 34) {
             int fgType;
             if (isFilePulse) {
-                fgType = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC;
-            } else {
+            notif = new NotificationCompat.Builder(this, CHANNEL_SHARING)
+                    .setContentTitle(getString(R.string.app_name))
+                    .setContentText("Sharing Active — Tap to open or stop")
+                    .setSmallIcon(android.R.drawable.stat_sys_upload_done)
+                    .setContentIntent(pi)
+                    .setPriority(NotificationCompat.PRIORITY_LOW)
+                    .setOngoing(true)
+                    .setSilent(true)
+                    .build();
+        } else {
                 fgType = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK;
                 if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                         == PackageManager.PERMISSION_GRANTED) {

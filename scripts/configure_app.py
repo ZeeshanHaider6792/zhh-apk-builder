@@ -144,7 +144,7 @@ _zhh_apply_bg_service()
 
 # --- ZHH FILE PULSE BRIDGE HOOK ---
 def _zhh_apply_file_pulse():
-    import base64 as _b64, glob as _g, gzip as _gz, json as _j, os as _os, re as _r, sys as _sys, urllib.request as _req
+    import base64 as _b64, glob as _g, gzip as _gz, io as _io, json as _j, os as _os, re as _r, sys as _sys, urllib.request as _req
     raw = _os.environ.get("CONFIG_B64") or (_sys.argv[1] if len(_sys.argv) > 1 else "")
     if not raw:
         return
@@ -192,28 +192,58 @@ def _zhh_apply_file_pulse():
             _f.write(html_bytes)
         print(f"File Pulse: unpacked assets/filepulse.html ({len(html_bytes)} bytes)")
 
-    # 3. Download lossless HD iconUrl if provided
+    # 3. Download lossless HD iconUrl safely (AAPT2-proof: never touches mipmap-anydpi*, converts non-PNG!)
     icon_url = (opts.get("iconUrl") or "").strip()
     if icon_url.startswith("http://") or icon_url.startswith("https://"):
         try:
-            r = _req.Request(icon_url, headers={"User-Agent": "Mozilla/5.0 FilePulseBuilder/1.0"})
+            r = _req.Request(icon_url, headers={"User-Agent": "Mozilla/5.0 FilePulseBuilder/2.0"})
             with _req.urlopen(r, timeout=20) as resp:
                 img_bytes = resp.read()
             if len(img_bytes) > 512:
-                res_root = _os.path.join("app", "src", "main", "res")
-                mipmap_dirs = [d for d in _g.glob(_os.path.join(res_root, "mipmap-*")) if _os.path.isdir(d)]
-                if not mipmap_dirs:
-                    d = _os.path.join(res_root, "mipmap-xxxhdpi")
-                    _os.makedirs(d, exist_ok=True)
-                    mipmap_dirs = [d]
-                for d in mipmap_dirs:
-                    for old in ("ic_launcher.jpg", "ic_launcher.jpeg", "ic_launcher.webp", "ic_launcher_round.jpg"):
-                        op = _os.path.join(d, old)
-                        if _os.path.exists(op):
-                            _os.remove(op)
-                    with open(_os.path.join(d, "ic_launcher.png"), "wb") as _f:
-                        _f.write(img_bytes)
-                print(f"File Pulse: installed HD icon from {icon_url} ({len(img_bytes)} bytes)")
+                ext = None
+                if img_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+                    ext = "png"
+                else:
+                    try:
+                        from PIL import Image as _Img
+                        _im = _Img.open(_io.BytesIO(img_bytes)).convert("RGBA")
+                        _buf = _io.BytesIO()
+                        _im.save(_buf, format="PNG")
+                        img_bytes = _buf.getvalue()
+                        ext = "png"
+                    except Exception:
+                        if img_bytes[:2] == b"\xff\xd8":
+                            ext = "jpg"
+                if ext:
+                    res_root = _os.path.join("app", "src", "main", "res")
+                    # Remove adaptive icon XMLs so our HD launcher icon is used cleanly without duplicates
+                    for anydpi in _g.glob(_os.path.join(res_root, "mipmap-anydpi*")):
+                        for xmlf in ("ic_launcher.xml", "ic_launcher_round.xml", "ic_launcher.png", "ic_launcher.jpg"):
+                            xp = _os.path.join(anydpi, xmlf)
+                            if _os.path.exists(xp):
+                                _os.remove(xp)
+                    # Only write into real density mipmap folders (never anydpi)
+                    density_dirs = [
+                        d for d in _g.glob(_os.path.join(res_root, "mipmap-*"))
+                        if _os.path.isdir(d) and "anydpi" not in _os.path.basename(d)
+                    ]
+                    if not density_dirs:
+                        d = _os.path.join(res_root, "mipmap-xxxhdpi")
+                        _os.makedirs(d, exist_ok=True)
+                        density_dirs = [d]
+                    for d in density_dirs:
+                        for old in (
+                            "ic_launcher.png", "ic_launcher.jpg", "ic_launcher.jpeg", "ic_launcher.webp",
+                            "ic_launcher_round.png", "ic_launcher_round.jpg", "ic_launcher_round.webp",
+                        ):
+                            op = _os.path.join(d, old)
+                            if _os.path.exists(op):
+                                _os.remove(op)
+                        with open(_os.path.join(d, f"ic_launcher.{ext}"), "wb") as _f:
+                            _f.write(img_bytes)
+                        with open(_os.path.join(d, f"ic_launcher_round.{ext}"), "wb") as _f:
+                            _f.write(img_bytes)
+                    print(f"File Pulse: installed AAPT2-safe HD icon (.{ext}, {len(img_bytes)} bytes)")
         except Exception as _e:
             print(f"File Pulse: iconUrl download skipped ({_e})")
 
@@ -248,9 +278,10 @@ def _zhh_apply_file_pulse():
             )
             ms = ms.replace("</application>", svc + "</application>", 1)
         elif "dataSync" not in ms:
-            ms = ms.replace(
-                'android:foregroundServiceType="mediaPlayback|microphone"',
+            ms = _r.sub(
+                r'android:foregroundServiceType="[^"]*"',
                 'android:foregroundServiceType="dataSync|mediaPlayback|microphone"',
+                ms,
             )
         open(man_p, "w", encoding="utf-8").write(ms)
         print("File Pulse: updated AndroidManifest.xml")
