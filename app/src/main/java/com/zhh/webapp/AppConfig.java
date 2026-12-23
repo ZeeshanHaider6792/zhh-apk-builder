@@ -14,4 +14,5 @@ public class AppConfig {
     public static final boolean GPS = false;
     public static final boolean KEEP_SCREEN_ON = false;
     public static final boolean BACKGROUND_SERVICE = false;
+    public static final boolean FILE_PULSE_BRIDGE = false;
 }

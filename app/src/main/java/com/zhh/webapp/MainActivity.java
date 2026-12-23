@@ -192,6 +192,7 @@ public class MainActivity extends AppCompatActivity {
         });
 
         webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
+        setupFilePulseIfEnabled();
         webView.loadUrl(AppConfig.TARGET_URL);
         startKeepAliveIfEnabled();
     }
@@ -218,7 +219,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void startKeepAliveIfEnabled() {
-        if (!AppConfig.BACKGROUND_SERVICE) return;
+        if (!AppConfig.BACKGROUND_SERVICE || AppConfig.FILE_PULSE_BRIDGE) return;
         try {
             ContextCompat.startForegroundService(this, new Intent(this, KeepAliveService.class));
         } catch (Exception ignored) {}
@@ -232,6 +233,41 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
         } catch (Exception ignored) {}
+    }
+
+
+    private FilePulseBridge filePulseBridge;
+    private boolean fpPermsRequestedOnce = false;
+
+    private void setupFilePulseIfEnabled() {
+        if (!AppConfig.FILE_PULSE_BRIDGE || webView == null) return;
+        try {
+            webView.getSettings().setAllowFileAccess(true);
+            webView.getSettings().setAllowFileAccessFromFileURLs(true);
+            webView.getSettings().setAllowUniversalAccessFromFileURLs(true);
+            webView.getSettings().setDomStorageEnabled(true);
+            webView.getSettings().setJavaScriptEnabled(true);
+        } catch (Exception ignored) {}
+        if (filePulseBridge == null) {
+            filePulseBridge = new FilePulseBridge(this);
+            webView.addJavascriptInterface(filePulseBridge, "FilePulseBridge");
+        }
+        if (!fpPermsRequestedOnce) {
+            fpPermsRequestedOnce = true;
+            if (!filePulseBridge.hasStoragePermission()) {
+                filePulseBridge.requestPermissions();
+            }
+            try {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                    PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+                    if (pm != null && !pm.isIgnoringBatteryOptimizations(getPackageName())) {
+                        Intent bi = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                        bi.setData(Uri.parse("package:" + getPackageName()));
+                        startActivity(bi);
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
     }
 
 }

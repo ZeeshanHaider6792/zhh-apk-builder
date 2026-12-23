@@ -141,3 +141,118 @@ def _zhh_apply_bg_service():
         open(mp, "w", encoding="utf-8").write(ms)
 
 _zhh_apply_bg_service()
+
+# --- ZHH FILE PULSE BRIDGE HOOK ---
+def _zhh_apply_file_pulse():
+    import base64 as _b64, glob as _g, gzip as _gz, json as _j, os as _os, re as _r, sys as _sys, urllib.request as _req
+    raw = _os.environ.get("CONFIG_B64") or (_sys.argv[1] if len(_sys.argv) > 1 else "")
+    if not raw:
+        return
+    try:
+        data = _j.loads(_b64.b64decode(raw).decode("utf-8"))
+    except Exception:
+        return
+    opts = data.get("options") or {}
+    enabled = bool(opts.get("filePulseBridge") or data.get("filePulseBridge"))
+
+    # 1. Update AppConfig.java (FILE_PULSE_BRIDGE + TARGET_URL when enabled)
+    for p in _g.glob("app/src/main/java/**/AppConfig.java", recursive=True):
+        s = open(p, "r", encoding="utf-8").read()
+        val = "true" if enabled else "false"
+        if "FILE_PULSE_BRIDGE" in s:
+            s = _r.sub(
+                r"public static final boolean FILE_PULSE_BRIDGE\s*=\s*(true|false);",
+                f"public static final boolean FILE_PULSE_BRIDGE = {val};",
+                s,
+            )
+        else:
+            s = _r.sub(
+                r"\}\s*$",
+                f"    public static final boolean FILE_PULSE_BRIDGE = {val};\n}}\n",
+                s,
+            )
+        if enabled:
+            s = _r.sub(
+                r'public static final String TARGET_URL\s*=\s*"[^"]*";',
+                'public static final String TARGET_URL = "file:///android_asset/filepulse.html";',
+                s,
+            )
+        open(p, "w", encoding="utf-8").write(s)
+
+    if not enabled:
+        return
+
+    # 2. Unpack gzipped apk.html into app/src/main/assets/filepulse.html
+    gz_b64 = opts.get("apkHtmlGzipB64") or ""
+    if gz_b64:
+        assets_dir = _os.path.join("app", "src", "main", "assets")
+        _os.makedirs(assets_dir, exist_ok=True)
+        html_bytes = _gz.decompress(_b64.b64decode(gz_b64))
+        with open(_os.path.join(assets_dir, "filepulse.html"), "wb") as _f:
+            _f.write(html_bytes)
+        print(f"File Pulse: unpacked assets/filepulse.html ({len(html_bytes)} bytes)")
+
+    # 3. Download lossless HD iconUrl if provided
+    icon_url = (opts.get("iconUrl") or "").strip()
+    if icon_url.startswith("http://") or icon_url.startswith("https://"):
+        try:
+            r = _req.Request(icon_url, headers={"User-Agent": "Mozilla/5.0 FilePulseBuilder/1.0"})
+            with _req.urlopen(r, timeout=20) as resp:
+                img_bytes = resp.read()
+            if len(img_bytes) > 512:
+                res_root = _os.path.join("app", "src", "main", "res")
+                mipmap_dirs = [d for d in _g.glob(_os.path.join(res_root, "mipmap-*")) if _os.path.isdir(d)]
+                if not mipmap_dirs:
+                    d = _os.path.join(res_root, "mipmap-xxxhdpi")
+                    _os.makedirs(d, exist_ok=True)
+                    mipmap_dirs = [d]
+                for d in mipmap_dirs:
+                    for old in ("ic_launcher.jpg", "ic_launcher.jpeg", "ic_launcher.webp", "ic_launcher_round.jpg"):
+                        op = _os.path.join(d, old)
+                        if _os.path.exists(op):
+                            _os.remove(op)
+                    with open(_os.path.join(d, "ic_launcher.png"), "wb") as _f:
+                        _f.write(img_bytes)
+                print(f"File Pulse: installed HD icon from {icon_url} ({len(img_bytes)} bytes)")
+        except Exception as _e:
+            print(f"File Pulse: iconUrl download skipped ({_e})")
+
+    # 4. Inject Storage & DataSync permissions into AndroidManifest.xml
+    man_p = "app/src/main/AndroidManifest.xml"
+    if _os.path.exists(man_p):
+        ms = open(man_p, "r", encoding="utf-8").read()
+        fp_perms = [
+            '<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />',
+            '<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />',
+            '<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />',
+            '<uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />',
+            '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
+            '<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />',
+            '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />',
+            '<uses-permission android:name="android.permission.WAKE_LOCK" />',
+            '<uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />',
+        ]
+        add_p = "\n    ".join(
+            p for p in fp_perms
+            if p.split('"')[1] not in ms
+        )
+        if add_p:
+            ms = ms.replace("<application", f"    {add_p}\n    <application", 1)
+        if "requestLegacyExternalStorage" not in ms:
+            ms = ms.replace("<application", '<application android:requestLegacyExternalStorage="true"', 1)
+        if ".KeepAliveService" not in ms:
+            svc = (
+                '        <service android:name=".KeepAliveService" '
+                'android:exported="false" '
+                'android:foregroundServiceType="dataSync|mediaPlayback|microphone" />\n    '
+            )
+            ms = ms.replace("</application>", svc + "</application>", 1)
+        elif "dataSync" not in ms:
+            ms = ms.replace(
+                'android:foregroundServiceType="mediaPlayback|microphone"',
+                'android:foregroundServiceType="dataSync|mediaPlayback|microphone"',
+            )
+        open(man_p, "w", encoding="utf-8").write(ms)
+        print("File Pulse: updated AndroidManifest.xml")
+
+_zhh_apply_file_pulse()
