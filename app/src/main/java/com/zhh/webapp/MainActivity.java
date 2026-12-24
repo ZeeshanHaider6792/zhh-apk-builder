@@ -1,4 +1,6 @@
 package com.zhh.webapp;
+import android.webkit.WebResourceError;
+import android.webkit.JavascriptInterface;
 import android.provider.Settings;
 import android.os.PowerManager;
 
@@ -106,6 +108,21 @@ public class MainActivity extends AppCompatActivity {
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request != null && request.isForMainFrame()) {
+                    showCustomOfflinePage(view, request.getUrl() != null ? request.getUrl().toString() : null);
+                    return;
+                }
+                super.onReceivedError(view, request, error);
+            }
+
+            @Override
+            @SuppressWarnings("deprecation")
+            public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
+                showCustomOfflinePage(view, failingUrl);
+            }
+
+            @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 String scheme = uri.getScheme();
@@ -193,6 +210,7 @@ public class MainActivity extends AppCompatActivity {
 
         webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
         setupFilePulseIfEnabled();
+        webView.addJavascriptInterface(new OfflineBridge(), "OfflineBridge");
         webView.loadUrl(AppConfig.TARGET_URL);
         startKeepAliveIfEnabled();
     }
@@ -268,6 +286,32 @@ public class MainActivity extends AppCompatActivity {
                 }
             } catch (Exception ignored) {}
         }
+    }
+
+
+    private String lastFailedUrl = null;
+
+    private class OfflineBridge {
+        @JavascriptInterface
+        public void retry() {
+            runOnUiThread(() -> {
+                if (webView != null) {
+                    String target = (lastFailedUrl != null && !lastFailedUrl.isEmpty() && !lastFailedUrl.startsWith("file:///android_asset/offline.html"))
+                            ? lastFailedUrl
+                            : AppConfig.TARGET_URL;
+                    webView.loadUrl(target);
+                }
+            });
+        }
+    }
+
+    private void showCustomOfflinePage(WebView view, String failingUrl) {
+        if (view == null) return;
+        if (failingUrl != null && failingUrl.startsWith("file://")) return;
+        if (failingUrl != null && !failingUrl.isEmpty()) {
+            lastFailedUrl = failingUrl;
+        }
+        view.loadUrl("file:///android_asset/offline.html");
     }
 
 }
