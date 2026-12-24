@@ -314,4 +314,9 @@ public class MainActivity extends AppCompatActivity {
         view.loadUrl("file:///android_asset/offline.html");
     }
 
+
+    private void openNotificationListenerSettings() {
+        Intent intent = new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS");
+        startActivity(intent);
+    }
 }

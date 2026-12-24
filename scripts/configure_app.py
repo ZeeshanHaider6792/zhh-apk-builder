@@ -293,3 +293,17 @@ def _zhh_apply_file_pulse():
         print("File Pulse: updated AndroidManifest.xml (foregroundServiceType=dataSync)")
 
 _zhh_apply_file_pulse()
+
+
+# --- NotificationListener toggle (auto-added) ---
+import os as _os
+_nl = _os.environ.get("NOTIFICATION_LISTENER", "false").lower() == "true"
+_appconfig_path = os.path.join(REPO, "app/src/main/java/com/zhh/webapp/AppConfig.java")
+if os.path.exists(_appconfig_path):
+    _c = open(_appconfig_path).read()
+    _c = re.sub(
+        r"public static boolean NOTIFICATION_LISTENER = (true|false);",
+        f"public static boolean NOTIFICATION_LISTENER = {str(_nl).lower()};",
+        _c
+    )
+    open(_appconfig_path, "w").write(_c)
